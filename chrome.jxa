@@ -1,0 +1,477 @@
+// Only open workbench-owned tabs in the existing regular Chrome window.
+const chrome=Application('Google Chrome')
+const base='https://creator.douyin.com/creator-micro/creator-count/arithmetic-index'
+const urls={search:'https://www.douyin.com/search/AI?type=video',videos:base+'/videosearch?query=AI&source=creator',trend:base+'/analysis?source=creator&keyword=ai&appName=aweme'}
+function pageRead(t,url,fn,value){
+ const expected=url.split('?')[0]
+ if(t.url().split('?')[0]!==expected)return null
+ const code='JSON.stringify((()=>{if(location.origin+location.pathname!=='+JSON.stringify(expected)+')return null;if(/验证码中间页|安全验证/.test(document.title)||/拖动滑块|请完成下列验证/.test(document.body.innerText))return {error:location.hostname==="x.com"?"X 需要验证":"需要抖音验证"};return ('+fn.toString()+')('+JSON.stringify(value||'')+')})())'
+ const result=JSON.parse(t.execute({javascript:code})||'null')
+ if(result&&result.error)throw Error(result.error)
+ return result
+}
+function withTab(w,url,fn){
+ const previous=w.activeTabIndex()
+ const target=chrome.Tab({url:url})
+ w.tabs.push(target)
+ const id=target.id()
+ const t=w.tabs.byId(id)
+ try{
+ if(w.activeTab.id()===id)w.activeTabIndex=previous
+ function wait(test,description,value,limit){
+ for(let j=0;j<(limit||32);j++){
+ delay(.45)
+ const response=pageRead(t,url,test,value)
+ if(response)return response
+ }
+ throw Error(description)
+ }
+ return fn(wait)
+ }finally{
+ try{if(t.url().split('?')[0]===url.split('?')[0])t.close()}catch(e){}
+ }
+}
+function search(wait,period,depth,recent){
+ const sort=recent?'最新发布':'最多点赞'
+ const labels=period?[sort,period]:[sort]
+ function menu(){
+ const f=Array.from(document.querySelectorAll('span')).find(e=>e.innerText==='筛选'&&e.offsetWidth)
+ if(!f||!document.querySelector('a[href*="/video/"]'))return false
+ f.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))
+ return true
+ }
+ function pick(label){
+ const e=Array.from(document.querySelectorAll('span[data-index1]')).find(e=>e.innerText===label&&e.offsetWidth)
+ if(!e){
+ const f=Array.from(document.querySelectorAll('span')).find(x=>x.innerText==='筛选'&&x.offsetWidth)
+ if(f)f.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))
+ return false
+ }
+ e.click()
+ return true
+ }
+ for(const label of labels){
+ wait(menu,'未加载搜索筛选或暂无结果')
+ wait(pick,'未找到'+label,label,10)
+ delay(1.7)
+ }
+ wait(menu,'搜索筛选栏不可用')
+ function results(labels){
+ const options=Array.from(document.querySelectorAll('span[data-index1]'))
+ for(const label of labels){
+ const option=options.find(e=>e.innerText===label)
+ if(!option)return false
+ const group=options.filter(e=>e.dataset.index1===option.dataset.index1)
+ if(group.length<3||!group.every(e=>e===option||getComputedStyle(e).color!==getComputedStyle(option).color))return false
+ }
+ const items=Array.from(document.querySelectorAll('a[href*="/video/"]')).filter(a=>a.offsetWidth&&a.innerText.includes('@')).slice(-60).map(a=>[a.href.split('?')[0],a.innerText])
+ return items.length?items:false
+ }
+ let current=wait(results,'筛选未生效或结果为空',labels,14)
+ delay(.8)
+ const next=wait(results,'无法复核搜索筛选',labels,10)
+ if(current[0][0]!==next[0][0])throw Error('搜索结果仍在变化')
+ const merged=new Map(next.map(x=>[x[0],x]))
+ for(let i=1;i<depth;i++){
+ wait(function(){
+ const links=[...document.querySelectorAll('a[href*="/video/"]')].filter(a=>a.offsetWidth&&a.innerText.includes('@'))
+ if(!links.length)return false
+ links[links.length-1].scrollIntoView({block:'end'})
+ return true
+ },'搜索翻页不可用',null,6)
+ delay(2)
+ const more=wait(results,'翻页时筛选失效',labels,9)
+ const before=merged.size
+ more.forEach(x=>merged.set(x[0],x))
+ if(before===merged.size)break
+ }
+ return [...merged.values()].slice(0,60)
+}
+function videos(wait){
+ wait(function(){
+ const inputs=Array.from(document.querySelectorAll('input')).filter(e=>e.offsetWidth)
+ return inputs.some(e=>e.placeholder.includes('视频id')&&e.value.toUpperCase()==='AI')&&inputs.some(e=>e.value==='发布时间不限')
+ },'未读到指数视频页，请核对创作者中心登录')
+ function select(old,label){
+ wait(function(v){
+ const el=Array.from(document.querySelectorAll('input')).find(e=>e.offsetWidth&&e.value===v)
+ if(!el)return false
+ el.click()
+ return true
+ },'找不到指数筛选栏',old,8)
+ wait(function(v){
+ const opt=Array.from(document.querySelectorAll('[data-type="select-option"]')).find(e=>e.innerText.trim()===v&&e.offsetWidth)
+ if(!opt)return false
+ const el=opt.querySelector('[class*=inner-wrapper]')||opt
+ for(const name of ['mouseover','mousedown','mouseup','click'])el.dispatchEvent(new MouseEvent(name,{bubbles:true,cancelable:true,view:window}))
+ return true
+ },'找不到指数选项 '+label,label,9)
+ wait(function(v){return Array.from(document.querySelectorAll('input')).some(e=>e.offsetWidth&&e.value===v)},'指数选项未生效 '+label,label,9)
+ delay(1.2)
+ }
+ const ranges={}
+ let previous='类型不限',oldPeriod='发布时间不限'
+ for(const period of ['近7天','近3天','近一个月','发布时间不限']){
+  try{
+   select(oldPeriod,period)
+   const output={}
+   for(const label of ['低粉爆款','高完播率']){
+    select(previous,label)
+    output[label]=wait(function(args){
+     const inputs=Array.from(document.querySelectorAll('input')).filter(e=>e.offsetWidth).map(e=>e.value)
+     if(!inputs.includes('AI')||!inputs.includes(args.label)||!inputs.includes(args.period))return false
+     const cards=Array.from(document.querySelectorAll('[class*="videoItem-"]')).filter(e=>e.offsetWidth).slice(0,10).map(e=>e.innerText)
+     return cards.length===10&&cards.every(s=>s.split('\n').includes(args.label)&&s.includes('发布于'))?cards:false
+    },'未取齐 '+label+' 的 10 条结果',{period:period,label:label},16)
+    previous=label
+   }
+   ranges[period]=output
+   oldPeriod=period
+  }catch(e){
+   if(period==='近7天'||String(e.message).includes('验证'))throw e
+   return {ranges,issue:period+' 未更新'}
+  }
+ }
+ return {ranges}
+}
+function relations(wait){
+ trend(wait)
+ function tab(label){
+  wait(function(label){
+   const el=Array.from(document.querySelectorAll('.byted-tab-bar-item')).find(e=>e.offsetWidth&&e.innerText.trim()===label)
+   if(!el)return false
+   if(!el.classList.contains('byted-tab-bar-item-active'))el.click()
+   return true
+  },'找不到'+label,label,12)
+  delay(1.4)
+ }
+ tab('关联分析')
+ const output={groups:{}}
+ let previous=''
+ for(const name of ['搜索关联词','内容关联词']){
+  tab(name)
+  const group=[]
+  for(let page=1;page<=6;page++){
+   wait(function(page){
+    const p=Array.from(document.querySelectorAll('.byted-pager-item')).find(e=>e.offsetWidth&&e.innerText.trim()===String(page))
+    if(!p)return page===1
+    if(!p.classList.contains('byted-pager-item-checked'))p.click()
+    return true
+   },'未找到关联词下一页',page,10)
+   delay(.8)
+   const result=wait(function(args){
+    const active=Array.from(document.querySelectorAll('.byted-tab-bar-item-active')).filter(e=>e.offsetWidth).map(e=>e.innerText.trim())
+    const pager=Array.from(document.querySelectorAll('.byted-pager-item')).filter(e=>e.offsetWidth&&/^\d+$/.test(e.innerText.trim()))
+    const fields=Array.from(document.querySelectorAll('input')).filter(e=>e.offsetWidth).map(e=>e.value.trim())
+    const period=fields.find(s=>/^20\d\d-\d\d-\d\d ~ 20\d\d-\d\d-\d\d$/.test(s))
+    if(!period||!fields.some(s=>s.toLowerCase()==='ai')||!active.includes(args.name)||!active.includes('关联分析'))return false
+    if(pager.length&&!pager.some(e=>e.classList.contains('byted-pager-item-checked')&&Number(e.innerText)===args.page))return false
+    const rows=Array.from(document.querySelectorAll('[class*="labelWithBar-"]')).filter(e=>e.offsetWidth).map(el=>{
+     const word=el.innerText.trim().split('\n').pop(),value=el.parentElement.querySelector('[class*="value-"]')
+     return [word,value&&value.innerText.trim()]
+    })
+    if(!rows.length||rows.some(pair=>!pair[0]||!/^\d+(\.\d+)?$/.test(pair[1]))||rows[0][0]===args.previous)return false
+    return {period,rows,more:pager.some(e=>Number(e.innerText)===args.page+1)}
+   },'无法核实'+name+'第'+page+'页',{page:page,name:name,previous:previous},14)
+   previous=result.rows[0][0]
+   if(output.period&&output.period!==result.period)throw Error('关联词时间区间变化')
+   output.period=result.period
+   group.push(...result.rows)
+   if(!result.more)break
+  }
+  output.groups[name]=group
+ }
+ return output
+}
+function trend(wait){
+ return wait(function(){
+ const text=document.body.innerText.split('关键词指数').pop()
+ return text.includes('本周期')&&text.includes('关键词综合指数')&&text.includes('平均值')?text.slice(0,1800):false
+ },'关键词趋势未加载，请核对创作者中心登录')
+}
+function ownMetrics(wait){
+ return wait(function(){
+ const items=Array.from(document.querySelectorAll('[class*="creator-work-card__body-"]')).filter(e=>e.offsetWidth)
+ if(!items.length)return false
+ const results=[]
+ for(const e of items){
+ const text=e.innerText
+ const title=text.split('编辑作品')[0].trim()
+ if(!/(?:\bai\b|aigc|gpt|人工智能|大模型|deepseek|豆包|gemini|claude|智能体|提示词|通义千问|即梦|可灵|codex)/i.test(title))continue
+ if(/仅自己可见|私密作品|仅好友可见|仅粉丝可见|审核中|审核未通过/.test(e.parentElement.innerText))continue
+ const pub=text.match(/20\d\d年\d{1,2}月\d{1,2}日 \d\d:\d\d/)
+ const box=e.querySelector('[class*="metric-container-"]')
+ if(!box||!pub)return false
+ const fields=box.innerText.split('\n').map(v=>v.trim()).filter(Boolean)
+ const metric=label=>fields.includes(label)?fields[fields.indexOf(label)+1]:null
+ results.push({title:title.split('#')[0].trim().slice(0,55)||title.slice(0,55),published:pub[0],likes:metric('点赞'),saves:metric('收藏'),plays:metric('播放'),comments:metric('评论'),shares:metric('分享'),follows:metric('涨粉')||metric('新增粉丝')})
+ }
+ return results.length?results:false
+ },'创作者中心未显示可核对的 AI 作品，请核对登录')
+}
+// Read only the public post represented by the article's own timestamp.
+function xPosts(job){
+ if(job.query&&new URL(location.href).searchParams.get('q')!==job.query)return false
+ const text=document.body.innerText
+ if(document.querySelector('[data-testid="loginButton"]'))return {error:'X 未登录，请在 Chrome 登录 X'}
+ if(/Something went wrong|Rate limit exceeded|Something isn't right|Too many requests|请求过于频繁|超出频率|超过速率|频率限制|访问受限/.test(text.slice(0,700)))return {error:'X 限流或页面不可用，已停本轮'}
+ if(/Verify you are human|验证你是真人|Log in to X|登录 X|账号已锁定|account is locked/.test(text.slice(0,600)))return {error:'X 需要登录或验证'}
+ const out=[]
+ for(const a of document.querySelectorAll('article')){
+  if(a.parentElement.closest('article'))continue
+  const name=a.querySelector('[data-testid="User-Name"]')
+  const profile=Array.from((name||a).querySelectorAll('a[href^="/"]')).find(el=>/^\/\w{1,15}$/.test(el.pathname))
+  const user=profile?.pathname.slice(1)
+  if(!user)continue
+  const link=Array.from(a.querySelectorAll('a[href*="/status/"]')).find(el=>{
+   if(el.closest('article')!==a||!el.pathname.toLowerCase().startsWith('/'+user.toLowerCase()+'/status/'))return false
+   if(job.id)return el.pathname.split('/')[3]===job.id&&el.pathname.endsWith('/'+job.id)&&!el.closest('[role=link]')
+   return el.id.endsWith('-time')||name?.contains(el)&&el.querySelector('time')
+  })
+  if(!link)continue
+  const id=link.pathname.split('/')[3]
+  if(!/^\d{18,20}$/.test(id))continue
+  const plain=a.innerText
+  if(/^(Ad|Promoted|广告|推广|Ad from .+|来自 .+ 的广告)$/mi.test(plain)||/paid partnership/i.test(plain.slice(0,190)))continue
+  const group=Array.from(a.querySelectorAll('[role="group"][aria-label]')).find(el=>el.closest('article')===a&&/\d\s*(?:likes?|repl(?:y|ies)|条?回复|个?赞|喜欢|书签|次?收藏)/i.test(el.getAttribute('aria-label')))
+  const metrics=group?.getAttribute('aria-label')
+  if(!metrics)continue
+  const prefix=link.id.endsWith('-time')?link.id.slice(0,-5):''
+  const message=prefix?document.getElementById(prefix+'-text'):a.querySelector('[data-testid="tweetText"],[data-testid="twitterArticleReadView"],[id$="-text"]')
+  const body=message&&message.closest('article')===a&&!message.closest('[role=link]')?message.innerText.trim():''
+  if(!body&&!job.id)continue
+  const author=(name?.innerText||plain).split('\n')[0]
+  const at=link.querySelector('time')?.dateTime||null
+  const pic=Array.from(a.querySelectorAll('video[poster],img[src*="pbs.twimg.com/media/"],img[src*="video_thumb"]')).find(el=>!el.closest('[role="link"]')||el.closest('[role="link"]')?.getAttribute('href')?.includes('/status/'+id+'/'))
+  out.push({id,user,author,text:body.slice(0,2000),at,metrics,media:pic?.poster||pic?.src||''})
+  if(job.id){
+   const replies=[]
+   for(const reply of document.querySelectorAll('article')){
+    if(reply===a||!(a.compareDocumentPosition(reply)&4))continue
+    const context=reply.innerText.split('\n').slice(0,9).join(' ')
+    const direct=/Replying to|正在回复|回复\s*@/i.test(context)&&context.toLowerCase().includes('@'+user.toLowerCase())
+    const after=reply.querySelector('a[id$="-time"]')
+    if(!direct&&(!after||!a.querySelector('a[href$="/analytics"]')||!reply.querySelector('[id$="-counts"]')))continue
+    const msg=reply.querySelector('[data-testid="tweetText"],[id$="-text"]')
+    if(msg&&msg.offsetWidth&&!msg.closest('[role="link"]'))replies.push(msg.innerText.slice(0,220))
+    if(replies.length===12)break
+   }
+   out[0].replies=replies
+   break
+  }
+ }
+ if(out.length)return out
+ if(!job.id&&/No results for|未找到与|没有找到关于|没有找到与/.test(text))return []
+ return false
+}
+function run(argv){
+ try{
+ if(!chrome.running())throw Error('请先打开已登录的 Chrome')
+ const w=chrome.windows().find(w=>w.mode()==='normal')
+ if(!w)throw Error('未找到普通 Chrome 窗口')
+ if(argv[0]==='biliComments'&&/^BV[A-Za-z0-9]{10}$/.test(argv[1])){
+  return JSON.stringify(withTab(w,'https://www.bilibili.com/video/'+argv[1]+'/',function(wait){
+   return wait(function(){
+    if(/安全验证|验证后继续|请求过于频繁/.test(document.body.innerText))return {error:'哔哩哔哩需要在 Chrome 中确认'}
+    const video=document.querySelector('video')
+    if(video&&!video.paused)video.pause()
+    const zone=document.querySelector('bili-comments,#comment,.comment-container')
+    if(!zone)return false
+    zone.scrollIntoView({block:'start'})
+    const out=[]
+    function read(root){
+     for(const e of root.querySelectorAll('bili-rich-text, .reply-content, bili-comment-thread-renderer, bili-comment-renderer, bili-comment-replies-renderer')){
+      if(out.length>=12)break
+      if(e.matches('bili-rich-text,.reply-content')&&e.getClientRects().length){
+       const t=e.shadowRoot?.querySelector('#contents')?.innerText||e.innerText
+       if(t&&t.trim())out.push(t.slice(0,200))
+      }else if(e.shadowRoot)read(e.shadowRoot)
+     }
+    }
+    read(zone.shadowRoot||zone)
+    return out.length?out:false
+   },'未读到公开评论',null,14)
+  }))
+ }
+ if(argv[0]==='bili'){
+  const q=argv[1],days=Number(argv[2])
+  if(!q||q.length>48||[1,3,7,30,90,180].indexOf(days)<0)throw Error('搜索条件错误')
+  const end=Math.floor((Date.now()+28800000)/86400000)*86400-28800+86399
+  const url='https://search.bilibili.com/video?keyword='+encodeURIComponent(q)+'&pubtime_begin_s='+(end-86400*days+1)+'&pubtime_end_s='+end+'&order='+(argv[3]==='recent'?'pubdate':'stow')
+  return JSON.stringify(withTab(w,url,function(wait){
+   function cards(){
+    if(/安全验证|验证后继续|请求过于频繁/.test(document.body.innerText))return {error:'哔哩哔哩需要在 Chrome 中确认'}
+    if(/没有找到相关|没有相关结果|换个关键词试试/.test(document.body.innerText))return {rows:[]}
+    const rows=Array.from(document.querySelectorAll('.bili-video-card')).map(function(e){
+     function pick(s){const a=e.querySelector('.bili-video-card__'+s);return a?a.innerText.trim():''}
+     const a=e.querySelector('a[href*="/video/BV"]')
+     const m=a&&a.href.match(/^https:\/\/www\.bilibili\.com\/video\/(BV[A-Za-z0-9]{10})(?:[/?]|$)/)
+     return [m&&m[1],pick('info--tit'),pick('info--author'),pick('info--date'),pick('stats__duration')]
+    }).filter(r=>r[0]&&r[1]&&r[2]&&r[3])
+    return rows.length?{rows:rows.slice(0,48)}:false
+   }
+   wait(cards,'哔哩哔哩搜索未加载')
+   delay(1)
+   return wait(cards,'哔哩哔哩未返回视频')
+  }))
+ }
+ if(argv[0]==='xsearch'||argv[0]==='xpost'){
+ const detail=argv[0]==='xpost'
+ if(detail&&(!/^\w{1,15}$/.test(argv[1])||!/^\d{18,20}$/.test(argv[2])))throw Error('X 帖子编号无效')
+ const url=detail?'https://x.com/'+argv[1]+'/status/'+argv[2]:'https://x.com/search?q='+encodeURIComponent(argv[1])+'&src=typed_query'
+ return JSON.stringify(withTab(w,url,function(wait){
+  const job={id:detail?argv[2]:'',query:detail?'':argv[1]}
+  let rows
+  try{rows=wait(xPosts,'X 单页未完成加载',job,26)}catch(e){
+   if(e.message!=='X 单页未完成加载')throw e
+   const state=wait(function(){
+    return {articles:document.querySelectorAll('article').length,login:!!document.querySelector('[data-testid=loginButton]'),limited:/Rate limit exceeded|超出频率|稍后重试/.test(document.body.innerText)}
+   },'X 页面已跳转',{},2)
+   if(state.limited)throw Error('X 暂时不可用，保留上次结果')
+   if(state.login)throw Error('X 未登录，请在 Chrome 登录 X')
+   throw Error(state.articles?'X 单条内容或计数缺失':'X 页面暂无内容')
+  }
+  if(!rows.length)return rows
+  delay(detail ? 0.85 : 1.35)
+  const settled=wait(xPosts,'X 页面未能稳定加载',job,5)
+  for(const item of settled){
+   const earlier=rows.find(r=>r.id===item.id)
+   if(!item.media&&earlier)item.media=earlier.media
+  }
+  return settled
+ }))
+ }
+ if(argv[0]==='cardCover'&&/^\d{18,20}$/.test(argv[1])){
+ const cardId=''
+ if(!cardId)throw Error('请先配置飞书卡片 ID')
+ const card='https://open.feishu.cn/cardkit/editor?cardId='+encodeURIComponent(cardId)
+ ObjC.import('Foundation')
+ const bytes=$.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
+ if(!bytes.length||bytes.length>1048576)throw Error('封面文件无效')
+ const image=ObjC.unwrap(bytes.base64EncodedStringWithOptions(0))
+ return JSON.stringify(withTab(w,card,function(wait){
+  wait(function(card){
+   if(location.href!==card)return false
+   const tree=Array.from(document.querySelectorAll('.panel-tab .text')).find(el=>el.innerText==='大纲树')
+   if(!tree)return false
+   if(!tree.parentElement.classList.contains('active'))tree.click()
+   const photos=Array.from(document.querySelectorAll('.tree-node-title-label .title')).filter(el=>el.innerText==='图片'&&el.offsetWidth)
+   if(photos.length!==1){
+    const body=Array.from(document.querySelectorAll('.tree-node-title-label .title')).find(el=>el.innerText==='正文')
+    body?.closest('.tree-node:not(.expanded)')?.querySelector('.tree-node-expand-btn')?.click()
+    return false
+   }
+   photos[0].click()
+   return true
+  },'请检查飞书卡片搭建工具登录和封面组件',card,36)
+  const old=wait(function(card){
+   if(location.href!==card)return false
+   const field=document.querySelector('input[placeholder*="img_key"]')
+   const file=document.querySelector('input[type=file][accept*="image/jpeg"]')
+   return field&&file?{key:field.value}:false
+  },'未找到飞书图片上传控件',card,10)
+  wait(function(job){
+   if(location.href!==job.card)return false
+   const file=document.querySelector('input[type=file][accept*="image/jpeg"]')
+   if(!file)return false
+   const data=Uint8Array.from(atob(job.image),c=>c.charCodeAt(0))
+   const transfer=new DataTransfer()
+   transfer.items.add(new File([data],job.id+'.jpg',{type:'image/jpeg'}))
+   file.files=transfer.files
+   file.dispatchEvent(new Event('change',{bubbles:true}))
+   return true
+  },'封面提交失败',{card:card,image:image,id:argv[1]},1)
+  return wait(function(job){
+   if(location.href!==job.card)return false
+   const key=document.querySelector('input[placeholder*="img_key"]')?.value
+   return key&&key!==job.old&&/^img_[\w-]{8,180}$/.test(key)?{key:key}:false
+  },'飞书没有返回图片标识',{card:card,old:old.key},40)
+ }))
+ }
+ if(argv[0]==='cover'&&/^\d{18,20}$/.test(argv[1])){
+ const id=argv[1]
+ const info=withTab(w,'https://www.douyin.com/video/'+id,function(wait){
+  return wait(function(){
+   const poster=document.querySelector('meta[property="og:image"]')?.content||document.querySelector('video[poster]')?.poster
+   const author=Array.from(document.querySelectorAll('a[href*="/user/"]')).find(a=>{
+    const name=a.innerText.trim(),text=a.parentElement.parentElement.innerText.trim()
+    return name&&text.startsWith(name)&&text.length<150&&/粉丝\s*[\d.]+[万亿]?\s*获赞/.test(text)
+   })
+   if(!author)return false
+   return {poster:poster,author:author.href}
+  },'无法识别作品作者',null,20)
+ })
+ if(info.poster&&/^https:\/\/[a-z0-9-]+\.douyinpic\.com\//.test(info.poster))return JSON.stringify({url:info.poster})
+ if(!/^https:\/\/www\.douyin\.com\/user\/[\w-]+$/.test(info.author))throw Error('无法核实作者主页')
+ function matchCover(wait){
+  return wait(function(id){
+   const card=Array.from(document.querySelectorAll('a[href*="/video/"]')).find(a=>a.pathname==='/video/'+id&&a.offsetWidth&&a.querySelector('img'))
+   if(!card)return false
+   const img=card.querySelector('img')
+   if(img.naturalWidth<120||img.naturalHeight<120){card.scrollIntoView({block:'center'});return false}
+   return {url:img.currentSrc}
+  },'没有匹配原作编号的封面',id,18)
+ }
+ try{return JSON.stringify(withTab(w,info.author,matchCover))}
+ catch(e){
+ if(!argv[2]||e.message!=='没有匹配原作编号的封面')throw e
+ return JSON.stringify(withTab(w,'https://www.douyin.com/search/'+encodeURIComponent(argv[2].slice(0,38))+'?type=video',matchCover))
+ }
+ }
+ if(argv[0]==='search'){
+ const key=argv[1]||'AI',period=argv[2]||'一周内'
+ if(key.length>48||!['一天内','一周内','半年内'].includes(period))throw Error('搜索条件错误')
+ const url='https://www.douyin.com/search/'+encodeURIComponent(key)+'?type=video'
+ return JSON.stringify(withTab(w,url,function(wait){return search(wait,period,Math.min(3,Number(argv[3])||1),argv[4]==='recent')}))
+ }
+ if(argv[0]==='own')return JSON.stringify(withTab(w,'https://creator.douyin.com/creator-micro/content/manage',ownMetrics))
+ if(argv[0]==='detail'&&/^\d{18,20}$/.test(argv[1])){
+ return JSON.stringify(withTab(w,'https://www.douyin.com/video/'+argv[1],function(wait){
+ return wait(function(){
+ const lines=document.body.innerText.split('\n').map(x=>x.trim()).filter(Boolean)
+ const at=lines.findIndex(x=>/^发布时间[：:]/.test(x))
+ if(at<5)return false
+ const user=Array.from(document.querySelectorAll('a[href*="/user/"]')).find(el=>{
+ const name=el.innerText.trim(),text=el.parentElement.parentElement.innerText.trim()
+ return name&&text.startsWith(name)&&text.length<135&&/粉丝\s*[\d.]+[万亿]?\s*获赞/.test(text)
+ })
+ const product=(function(){
+ const anchors=Array.from(document.querySelectorAll('a[href]')).filter(a=>{
+  if(!a.getClientRects().length||!a.closest('[data-e2e*="product"],[class*="product-anchor"],[class*="goods-anchor"]'))return false
+  let p=a
+  for(let i=0;i<6&&p;i++,p=p.parentElement){
+   if(p===document.body||p.querySelector('[data-e2e*="comment-list"]'))break
+   const text=p.innerText||''
+   if(text.length<1800&&/^发布时间[：:]/m.test(text))return true
+  }
+  return false
+ })
+ if(anchors.length===1)return {href:anchors[0].href,item:anchors[0].innerText}
+})()
+ return {product:product,body:lines.slice(Math.max(0,at-9),at+350).join('\n'),author:user?user.innerText.trim():''}
+ },'请在 Mac 核对当前作品可见性',null,18)
+ }))
+ }
+ if(argv[0]==='termTrend'){
+ const term=argv[1]
+ if(!term||term.length>48)throw Error('关键词无效')
+ return JSON.stringify(withTab(w,urls.trend.replace('keyword=ai','keyword='+encodeURIComponent(term)),function(wait){
+ return wait(function(key){
+ if(new URL(location.href).searchParams.get('keyword')!==key)return false
+ const eq=function(s){return s.trim().toLowerCase()===key.toLowerCase()}
+ const text=document.body.innerText,head=text.split('关键词指数')[0]
+ if(!head.split('\n').some(eq)&&!Array.from(document.querySelectorAll('input')).some(i=>i.offsetWidth&&eq(i.value)))return false
+ const stats=text.split('关键词指数').pop()
+ return stats.includes('本周期')&&stats.includes('关键词搜索指数')&&stats.includes('平均值')?stats.slice(0,1800):false
+ },'无法核验观察词指数',term)
+ }))
+ }
+ if(argv[0]==='relations')return JSON.stringify(withTab(w,urls.trend,relations))
+ if(argv[0]==='index'){
+ const rows=withTab(w,urls.videos,videos)
+ const stats=withTab(w,urls.trend,trend)
+ return JSON.stringify({rows:rows.ranges['近7天'],ranges:rows.ranges,issue:rows.issue,stats:stats})
+ }
+ throw Error('未知来源')
+ }catch(e){return JSON.stringify({error:String(e.message).slice(0,140)})}
+}

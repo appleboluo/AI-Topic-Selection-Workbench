@@ -1,0 +1,15 @@
+data/
+node_modules/
+*.log
+.DS_Store
+.env*
+*.sqlite*
+*.db
+__pycache__/
+.venv/
+users
+device.sha256
+cloud-device
+*.pem
+*.key
+*.hash

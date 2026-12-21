@@ -1,0 +1,24 @@
+yuntu.example.org {
+    encode zstd gzip
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy same-origin
+        X-Robots-Tag "noindex, nofollow"
+        Cache-Control "private, no-store"
+        Content-Security-Policy "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'"
+    }
+    @sync path /_sync
+    request_body @sync {
+        max_size 12MB
+    }
+    @small not path /_sync
+    request_body @small {
+        max_size 32KB
+    }
+    reverse_proxy 127.0.0.1:17836 {
+        header_up -Authorization
+        header_up -X-Desk-User
+        header_up X-Desk-IP {remote_host}
+    }
+}

@@ -1,0 +1,25 @@
+[Unit]
+Description=Topic Desk Feishu group notifier
+After=network-online.target topicdesk.service
+Requires=topicdesk.service
+PartOf=topicdesk.service
+
+[Service]
+WorkingDirectory=/opt/topicdesk
+ExecStart=/usr/bin/python3 -I /opt/topicdesk/push.py
+User=topicdesk
+DynamicUser=yes
+StateDirectory=topicdesk
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=20
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

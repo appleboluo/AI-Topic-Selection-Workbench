@@ -1,0 +1,25 @@
+[Unit]
+Description=AI topic dashboard data replica
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/topicdesk
+ExecStart=/usr/bin/python3 -I /opt/topicdesk/cloud.py
+DynamicUser=yes
+LoadCredential=users:/opt/topicdesk/users
+StateDirectory=topicdesk
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
