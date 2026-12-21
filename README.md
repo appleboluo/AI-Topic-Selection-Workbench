@@ -21,8 +21,8 @@
 使用 Node.js 24 和 npm。在终端运行以下命令。
 
 ```sh
-git clone https://github.com/appleboluo/yuntu.git
-cd yuntu
+git clone https://github.com/appleboluo/yuntuAIxuantidesk.git
+cd yuntuAIxuantidesk
 npm ci
 npm run demo
 ```
