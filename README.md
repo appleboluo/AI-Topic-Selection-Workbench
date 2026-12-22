@@ -21,8 +21,8 @@
 使用 Node.js 24 和 npm。在终端运行以下命令。
 
 ```sh
-git clone https://github.com/appleboluo/yuntuAIxuantidesk.git
-cd yuntuAIxuantidesk
+git clone https://github.com/appleboluo/AI-Topic-Selection-Workbench.git
+cd AI-Topic-Selection-Workbench
 npm ci
 npm run demo
 ```
